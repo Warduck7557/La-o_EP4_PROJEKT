@@ -25,6 +25,38 @@ def init_db():
     conn = sqlite3.connect("dropper.db")
     cursor = conn.cursor()
     cursor.execute("CREATE TABLE IF NOT EXISTS scores (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, score INTEGER)")
+
+    # smaže staré duplicity, nechá jen nejlepší cas pro kazdy nick
+    cursor.execute("""
+        DELETE FROM scores WHERE id NOT IN (
+            SELECT MIN(id) FROM scores s1
+            WHERE score = (SELECT MAX(score) FROM scores s2 WHERE s2.name = s1.name)
+            GROUP BY name
+        )
+    """)
+
+    # ted uz tam nick nemuze byt dvakrat
+    cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_name ON scores(name)")
+
+    conn.commit()
+    conn.close()
+
+
+# uloží score, kazdy nick tam je jen jednou
+def save_score(name, score):
+    conn = sqlite3.connect("dropper.db")
+    cursor = conn.cursor()
+    cursor.execute("SELECT score FROM scores WHERE name = ?", (name,))
+    old = cursor.fetchone()
+
+    if old is None:
+        # nick tam jeste neni
+        cursor.execute("INSERT INTO scores (name, score) VALUES (?, ?)", (name, score))
+    elif score > old[0]:
+        # novy cas je lepsi, prepise se stary
+        cursor.execute("UPDATE scores SET score = ? WHERE name = ?", (score, name))
+    # kdyz je horsi tak se nic nestane
+
     conn.commit()
     conn.close()
 
@@ -210,12 +242,9 @@ while running:
             if player_rect.colliderect(obs_rect):
                 # konec hry, uloží se nick a čas do databáze
                 seconds = int((pygame.time.get_ticks() - start_ticks) / 1000)
-                conn = sqlite3.connect("dropper.db")
-                cursor = conn.cursor()
-                cursor.execute("INSERT INTO scores (name, score) VALUES (?, ?)", (nick, seconds))
-                conn.commit()
-                conn.close()
+                save_score(nick, seconds)
                 current_state = STATE_MENU
+                break  # aby se to neulozilo dvakrat
 
         # vykreslení
         pygame.draw.rect(screen, RED, player_rect)
